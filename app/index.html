@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ParaClaim — Parametric Weather Cover That Settles Itself</title>
+<meta name="description" content="Parametric weather insurance on GenLayer: a cover pool, policies bought with a premium, and claims settled against two independent weather datasets.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="brand">
+      <div class="brand-mark">P</div>
+      <div>
+        <div class="brand-name">ParaClaim</div>
+        <div class="brand-sub">Parametric weather cover on GenLayer</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="wallet-label" class="wallet-label">Not connected</span>
+      <button id="connect-btn" class="btn btn-primary">Connect wallet</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Weather cover that settles itself.</h1>
+    <p class="hero-text">
+      A policy pays out when a measured quantity crosses an agreed threshold —
+      rainfall above 100&nbsp;mm in a day, wind above 120&nbsp;km/h, heat above 40&nbsp;°C.
+      No adjuster, no screenshots. When a claim is filed, GenLayer validators fetch the
+      same location and window from two independent datasets — Open-Meteo (ERA5) and
+      NASA POWER (MERRA-2) — and the claim triggers only when <strong>both</strong>
+      agree the threshold was crossed. The payout moves in the same resolution.
+    </p>
+    <div class="stats" id="stats">
+      <div class="stat"><div class="stat-value" id="stat-pool">–</div><div class="stat-label">Pool balance (GEN)</div></div>
+      <div class="stat"><div class="stat-value" id="stat-policies">–</div><div class="stat-label">Policies</div></div>
+      <div class="stat"><div class="stat-value" id="stat-claims">–</div><div class="stat-label">Claims</div></div>
+      <div class="stat"><div class="stat-value mono" id="stat-contract">–</div><div class="stat-label">Contract (StudioNet)</div></div>
+    </div>
+    <div id="status-line" class="status-line" role="status"></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>Fund the pool</h2>
+      <p class="muted">Underwrite cover by adding GEN to the pool. Payouts are made from it.</p>
+      <label>Amount (GEN)
+        <input id="fund-amount" type="number" min="0" step="any" placeholder="20">
+      </label>
+      <button id="fund-btn" class="btn btn-primary btn-block">Fund pool</button>
+    </div>
+
+    <div class="card">
+      <h2>Buy a policy</h2>
+      <p class="muted">The premium is 10% of the payout, paid into the pool with the purchase.</p>
+      <label>Location name <input id="p-name" type="text" placeholder="Zhengzhou"></label>
+      <div class="row">
+        <label>Latitude <input id="p-lat" type="text" placeholder="34.76"></label>
+        <label>Longitude <input id="p-lon" type="text" placeholder="113.68"></label>
+      </div>
+      <div class="row">
+        <label>Hazard
+          <select id="p-hazard">
+            <option value="RAINFALL">Rainfall (mm/day)</option>
+            <option value="WIND">Wind (km/h)</option>
+            <option value="HEAT">Heat (°C)</option>
+          </select>
+        </label>
+        <label>Threshold <input id="p-threshold" type="number" min="1" step="1" placeholder="100"></label>
+      </div>
+      <div class="row">
+        <label>Payout (GEN) <input id="p-payout" type="number" min="1" step="1" placeholder="10"></label>
+        <label>Premium due <input id="p-premium" type="text" readonly placeholder="1 GEN"></label>
+      </div>
+      <div class="row">
+        <label>Window start <input id="p-start" type="date" value="2021-07-20"></label>
+        <label>Window end <input id="p-end" type="date" value="2021-07-20"></label>
+      </div>
+      <button id="buy-btn" class="btn btn-primary btn-block">Buy policy</button>
+      <p class="hint">Try the seeded scenario: Zhengzhou, 34.76 / 113.68, rainfall,
+        threshold 100, 2021-07-20 — the Henan flood day. Both datasets measured
+        far above 100&nbsp;mm, so a claim on it triggers.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Policies</h2><button id="refresh-btn" class="btn btn-ghost">Refresh</button></div>
+    <div id="policies" class="cards"><p class="muted">Loading from the contract…</p></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Claims</h2></div>
+    <div id="claims" class="cards"><p class="muted">Loading from the contract…</p></div>
+  </section>
+
+  <section class="card how">
+    <h2>How settlement works</h2>
+    <ol>
+      <li><strong>Both sources or nothing.</strong> Validators take each dataset's maximum daily value inside the policy window.</li>
+      <li><strong>TRIGGERED</strong> — both at or above the threshold: the payout is transferred to the policy holder in the same resolution.</li>
+      <li><strong>NOT_TRIGGERED</strong> — both below it: the premium stays in the pool.</li>
+      <li><strong>INSUFFICIENT_DATA</strong> — a source could not be read, or the two disagree: no forced verdict, no payout.</li>
+      <li>The measured maxima from both sources are stored with the claim, so anyone can re-check the numbers a payout rests on.</li>
+    </ol>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <span>ParaClaim — an Intelligent Contract product on GenLayer StudioNet.</span>
+    <span><a id="github-link" href="#" target="_blank" rel="noopener">GitHub</a> · <a id="explorer-link" href="#" target="_blank" rel="noopener">Contract explorer</a></span>
+  </div>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
