@@ -1,6 +1,6 @@
 # ParaClaim — parametric weather cover that settles itself
 
-**Live demo:** TBD (Vercel)
+**Live demo:** https://genlayer-paraclaim.vercel.app/
 **Contract (StudioNet):** 0x2F6B5a19084B20C20d28B8CC37E3eAD2519B4602
 **Explorer:** https://explorer-studio.genlayer.com/address/0x2F6B5a19084B20C20d28B8CC37E3eAD2519B4602
 **Deploy tx:** 0xe423ed89e222e7c8b78eeb6e42d912769c96ec9e2266e6b749a61d0c1bab2aa3

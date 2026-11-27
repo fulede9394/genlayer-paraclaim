@@ -27,7 +27,7 @@ ParaClaim is parametric weather insurance that settles itself. A cover pool hold
 Resolving the claim on the seeded Zhengzhou policy (RAINFALL, threshold 100, 2021-07-20) ends TRIGGERED: Open-Meteo measured 164.2 mm and NASA POWER 306.96 mm, and 10 GEN is paid from the pool to the holder (pool goes 20 + 1 premium − 10 payout = 11 GEN). The 2021-01-15 policy ends NOT_TRIGGERED (both sources 0 mm); the latitude-999.99 policy ends INSUFFICIENT_DATA. All three are already executed on the linked contract — read claims 0, 1 and 2.
 
 ## Website (required)
-TBD — Vercel deployment URL
+https://genlayer-paraclaim.vercel.app/
 
 ## GitHub
 https://github.com/fulede9394/genlayer-paraclaim
