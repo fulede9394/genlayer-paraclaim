@@ -20,6 +20,58 @@ def _pay(recipient: Address, amount: u256) -> None:
         _Wallet(recipient).emit_transfer(value=amount)
 
 
+def _extract_date(page: str, marker: str) -> str:
+    # Pull a YYYY-MM-DD date out of a JSON page, right after the
+    # given marker. Returns "" when the marker or a well-formed
+    # date is not there.
+    if page == "":
+        return ""
+    parts = page.split(marker)
+    if len(parts) < 2:
+        return ""
+    cand = parts[1][:10]
+    if len(cand) != 10:
+        return ""
+    if cand[4] != "-" or cand[7] != "-":
+        return ""
+    digits = cand[:4] + cand[5:7] + cand[8:10]
+    if not digits.isdigit():
+        return ""
+    return cand
+
+
+def fetch_today() -> str:
+    # The current UTC date, read from public time sources. Two
+    # independent sources are tried in order; the caller agrees
+    # the result under strict_eq, so every validator must land
+    # on the same date. Returns "" when neither source answers
+    # readably - callers treat that as a safe, retryable failure,
+    # never as a licence to skip the date rules.
+    try:
+        page = gl.nondet.web.render(
+            "https://api.open-meteo.com/v1/forecast?latitude=51.50&longitude=0.00&current=temperature_2m&timezone=UTC",
+            mode="text",
+        )
+    except Exception:
+        page = ""
+    found = _extract_date(page, '"current":{"time":"')
+    if found == "":
+        found = _extract_date(page, '"time": "')
+    if found != "":
+        return found
+    try:
+        page = gl.nondet.web.render(
+            "https://worldtime.timezone.io/api/timezone/Etc/UTC",
+            mode="text",
+        )
+    except Exception:
+        page = ""
+    found = _extract_date(page, '"utc_datetime": "')
+    if found == "":
+        found = _extract_date(page, '"datetime": "')
+    return found
+
+
 class ParaClaim(gl.Contract):
     """
     ParaClaim - parametric weather cover that settles itself.
@@ -69,6 +121,39 @@ class ParaClaim(gl.Contract):
     is agreed under prompt_comparative and stored with the
     claim, so anyone can re-check the numbers the payout
     rests on.
+
+    Four protections sit around that core, because a pool
+    that can be drained or double-spent is not insurance:
+
+      One payout per policy. A policy carries a paid flag;
+      however many claims are filed against it, at most one
+      resolution ever transfers its payout. A later claim
+      that also triggers records the verdict with a zero
+      payout and says why in its evidence.
+
+      Cover is bought before the risk, settled after it. A
+      policy can only be created while the current date -
+      agreed by the validators from public time sources -
+      is still before the window starts, and a claim can
+      only be resolved once the current date is past the
+      window end. Buying cover for a window that has begun,
+      or for one in the past, is rejected, and so is an
+      early settlement; a rejected settlement leaves the
+      claim pending and retryable.
+
+      Payouts are reserved, never overbooked. Creating a
+      policy reserves its full payout inside the pool: the
+      reservation is refused when the pool, net of existing
+      reservations, cannot cover it. The reservation is held
+      until the policy pays out or a claim settles
+      NOT_TRIGGERED, so an accepted policy's money is
+      always actually there.
+
+      Withdrawals cannot touch reserved cover. The owner
+      may only withdraw the part of the balance that is not
+      reserved for active policies, so a triggered claim can
+      never end up resolved with a zero payment because the
+      pool was emptied first.
     """
 
     owner: Address
@@ -83,6 +168,9 @@ class ParaClaim(gl.Contract):
     start_dates: TreeMap[u256, str]
     end_dates: TreeMap[u256, str]
     holders: TreeMap[u256, Address]
+    policy_paid: TreeMap[u256, str]
+    policy_reserved: TreeMap[u256, str]
+    reserved_gen: u256
 
     claim_count: u256
     claim_policies: TreeMap[u256, u256]
@@ -103,6 +191,7 @@ class ParaClaim(gl.Contract):
         self.owner = gl.message.sender_address
         self.policy_count = u256(0)
         self.claim_count = u256(0)
+        self.reserved_gen = u256(0)
 
     @gl.public.write.payable
     def fund_pool(self) -> int:
@@ -153,6 +242,24 @@ class ParaClaim(gl.Contract):
         premium_wei = payout_wei // u256(10)
         assert gl.message.value >= premium_wei, "premium underpaid: the premium is 10 percent of the payout"
 
+        # Overbooking guard: the new payout is reserved in
+        # full, and the pool - net of what earlier policies
+        # already reserved - must be able to carry it.
+        reserved_wei = self.reserved_gen * u256(10**18)
+        assert (
+            reserved_wei + payout_wei <= self.balance
+        ), "pool cannot cover this payout on top of the cover already reserved"
+
+        # Cover is bought before the risk window starts. The
+        # current date is agreed under strict_eq; when no date
+        # can be confirmed the purchase fails safely and can
+        # simply be retried.
+        today = gl.eq_principle.strict_eq(fetch_today)
+        assert today != "", "current date could not be confirmed"
+        assert (
+            start_date > today
+        ), "cover window has already started: buy cover before the window starts"
+
         pid = self.policy_count
         self.loc_names[pid] = location_name
         self.latitudes[pid] = latitude
@@ -163,6 +270,9 @@ class ParaClaim(gl.Contract):
         self.start_dates[pid] = start_date
         self.end_dates[pid] = end_date
         self.holders[pid] = gl.message.sender_address
+        self.policy_paid[pid] = "0"
+        self.policy_reserved[pid] = "1"
+        self.reserved_gen = self.reserved_gen + u256(payout_gen)
         self.policy_count = pid + u256(1)
         return int(pid)
 
@@ -194,6 +304,15 @@ class ParaClaim(gl.Contract):
         threshold = self.thresholds[pid]
         start_date = self.start_dates[pid]
         end_date = self.end_dates[pid]
+
+        # Settlement happens only after the cover window has
+        # ended. A premature resolution is rejected and the
+        # claim stays pending, so it can be settled later.
+        today = gl.eq_principle.strict_eq(fetch_today)
+        assert today != "", "current date could not be confirmed"
+        assert (
+            today > end_date
+        ), "cover window has not ended yet: claims settle after the window ends"
 
         # Deterministic source selection: the hazard stored in the
         # policy picks the measured variable in both datasets, and
@@ -271,13 +390,15 @@ Reply with exactly one word, nothing else:
 TRIGGERED - both datasets' maximum values are at or above the threshold
 NOT_TRIGGERED - both datasets' maximum values are below the threshold
 INSUFFICIENT_DATA - either dataset could not be read or lacks the variable, or the two datasets land on opposite sides of the threshold"""
+            # Only an exact verdict word is accepted. Anything
+            # else the model produces - extra words, negations,
+            # partial matches - falls back to INSUFFICIENT_DATA
+            # instead of being substring-matched into a verdict.
             raw = gl.nondet.exec_prompt(prompt).strip().upper()
-            if "INSUFFICIENT" in raw:
-                return "INSUFFICIENT_DATA"
-            if "NOT_TRIGGERED" in raw or "NOT TRIGGERED" in raw:
-                return "NOT_TRIGGERED"
-            if "TRIGGERED" in raw:
+            if raw == "TRIGGERED":
                 return "TRIGGERED"
+            if raw == "NOT_TRIGGERED":
+                return "NOT_TRIGGERED"
             return "INSUFFICIENT_DATA"
 
         verdict = gl.eq_principle.strict_eq(judge_trigger)
@@ -309,31 +430,55 @@ Name each source, its maximum daily value inside the window and the date of that
             principle="Two summaries are equivalent when they name the same maximum value (allowing small rounding differences) from each of the two sources and the same threshold. Different wording does not make them different.",
         )
 
-        self.claim_statuses[cid] = verdict
-        self.claim_evidence[cid] = evidence
-
-        # Settlement: a triggered claim pays the policy's payout
-        # from the pool to the policy holder, in this same
-        # resolution. If the pool cannot cover it, the claim
-        # still records TRIGGERED with a zero payout - the
-        # shortfall stays visible instead of being hidden.
+        # Settlement. The reservation taken at purchase time
+        # guarantees the money is in the pool for an unpaid
+        # policy, so a triggered first claim always pays in
+        # full. The paid flag enforces one payout per policy
+        # across every claim filed against it.
         paid = u256(0)
         if verdict == self.TRIGGERED:
-            payout_wei = u256(int(self.payouts[pid])) * u256(10**18)
-            if self.balance >= payout_wei:
-                _pay(self.holders[pid], payout_wei)
-                paid = payout_wei
+            if self.policy_paid[pid] == "1":
+                evidence = (
+                    evidence
+                    + " This policy already paid out on an earlier claim; the one-payout-per-policy rule means no second payment was made."
+                )
+            else:
+                payout_wei = u256(int(self.payouts[pid])) * u256(10**18)
+                if self.balance >= payout_wei:
+                    _pay(self.holders[pid], payout_wei)
+                    paid = payout_wei
+                self.policy_paid[pid] = "1"
+                if self.policy_reserved[pid] == "1":
+                    self.policy_reserved[pid] = "0"
+                    self.reserved_gen = self.reserved_gen - u256(
+                        int(self.payouts[pid])
+                    )
+        elif verdict == self.NOT_TRIGGERED:
+            # The window's weather is settled below the
+            # threshold; this policy can never pay for this
+            # window, so its reservation is released.
+            if self.policy_reserved[pid] == "1":
+                self.policy_reserved[pid] = "0"
+                self.reserved_gen = self.reserved_gen - u256(int(self.payouts[pid]))
+
+        self.claim_statuses[cid] = verdict
+        self.claim_evidence[cid] = evidence
         self.claim_payouts[cid] = str(int(paid))
         return verdict
 
     @gl.public.write
     def withdraw(self, amount_wei: int) -> int:
         # The contract owner (whoever deployed it) can take GEN
-        # back out of the pool. Nobody else can.
+        # back out of the pool - but only the part that is not
+        # reserved for active cover. Reserved payouts stay in
+        # the pool until their policies settle.
         assert gl.message.sender_address == self.owner, "only the owner can withdraw"
         amount = u256(amount_wei)
         assert amount > u256(0), "amount must be positive"
-        assert amount <= self.balance, "amount exceeds the pool balance"
+        free_wei = self.balance - self.reserved_gen * u256(10**18)
+        assert (
+            amount <= free_wei
+        ), "amount exceeds the pool balance that is not reserved for active cover"
         _pay(self.owner, amount)
         return int(self.balance)
 
@@ -352,6 +497,8 @@ Name each source, its maximum daily value inside the window and the date of that
             "start_date": self.start_dates[pid],
             "end_date": self.end_dates[pid],
             "holder": str(self.holders[pid]),
+            "paid": self.policy_paid[pid],
+            "reserved": self.policy_reserved[pid],
         }
 
     @gl.public.view
@@ -375,6 +522,10 @@ Name each source, its maximum daily value inside the window and the date of that
     @gl.public.view
     def get_pool_balance(self) -> int:
         return int(self.balance)
+
+    @gl.public.view
+    def get_reserved_gen(self) -> int:
+        return int(self.reserved_gen)
 
     @gl.public.view
     def get_policy_count(self) -> int:

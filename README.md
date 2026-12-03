@@ -1,9 +1,9 @@
 # ParaClaim — parametric weather cover that settles itself
 
 **Live demo:** https://genlayer-paraclaim.vercel.app/
-**Contract (StudioNet):** 0x2F6B5a19084B20C20d28B8CC37E3eAD2519B4602
-**Explorer:** https://explorer-studio.genlayer.com/address/0x2F6B5a19084B20C20d28B8CC37E3eAD2519B4602
-**Deploy tx:** 0xe423ed89e222e7c8b78eeb6e42d912769c96ec9e2266e6b749a61d0c1bab2aa3
+**Contract (StudioNet):** 0x32ebF1b76033F564B3cD911f998dAf306560E627
+**Explorer:** https://explorer-studio.genlayer.com/address/0x32ebF1b76033F564B3cD911f998dAf306560E627
+**Deploy tx:** 0x0d26845641bbf9ef9c484ae4d211bf80352f4b70373601f1af00580738b3f6e6
 
 Parametric weather insurance, end to end on GenLayer: a
 cover pool, policies bought with a premium, and claims that
@@ -32,10 +32,17 @@ trust with money.
    threshold, payout, and cover window. The buyer pays a
    premium of 10% of the payout into the pool with the
    purchase. Nothing about the trigger lives in a prompt.
+   Two rules guard the purchase: the window must not have
+   started yet (cover is bought before the risk, never
+   during or after it), and the policy's full payout is
+   reserved in the pool at purchase — refused if the pool,
+   net of earlier reservations, cannot carry it.
 3. **File a claim** (`file_claim`) against the policy.
-4. **Resolve it** (`resolve_claim`). GenLayer validators
-   fetch the same location and window from two independent
-   public datasets — Open-Meteo's archive (ERA5-based) and
+4. **Resolve it** (`resolve_claim`), once the cover window
+   has ended — an early resolution is rejected and the
+   claim stays pending. GenLayer validators fetch the same
+   location and window from two independent public
+   datasets — Open-Meteo's archive (ERA5-based) and
    NASA POWER (MERRA-2-based) — and take each source's
    maximum daily value inside the window:
    - `TRIGGERED` — both sources at or above the threshold:
@@ -53,8 +60,33 @@ trust with money.
    claim, next to the amount actually paid — so anyone can
    re-check the numbers a payout rests on.
 
-The contract owner can withdraw from the pool (`withdraw`);
-nobody else can touch it.
+The current date used by the timing rules is read from
+public time sources and agreed by the validators under
+strict_eq; when no date can be confirmed, the call fails
+safely and can be retried.
+
+## Pool protections
+
+A pool that can be drained or double-spent is not
+insurance, so four invariants are enforced in the contract:
+
+- **One payout per policy.** A policy carries a paid flag;
+  however many claims are filed against it, at most one
+  resolution ever transfers its payout. A later claim that
+  also triggers records the verdict with a zero payout and
+  says why in its evidence.
+- **Bought before the risk, settled after it.** Purchases
+  for a window that has begun — or one in the past — are
+  rejected, and so is settlement before the window ends.
+- **No overbooking.** Every accepted policy's payout is
+  reserved in full from purchase until it pays out or a
+  claim settles `NOT_TRIGGERED`.
+- **Withdrawals stop at the reservation line.** The owner
+  (`withdraw`) can only take the part of the balance that
+  is not reserved for active cover, so a triggered claim
+  can never end up resolved with a zero payment because
+  the pool was emptied first. Nobody but the owner can
+  withdraw at all.
 
 ## The app
 
@@ -83,16 +115,26 @@ Run it locally with any static server, e.g.
 
 ## Verify it yourself
 
-1. Open the live demo: the pool balance and the seeded
-   policies/claims load from the contract with no wallet.
-2. Connect MetaMask (StudioNet), fund the pool with 20 GEN,
-   and buy the Zhengzhou flood policy (RAINFALL, threshold
-   100, payout 10 GEN, 2021-07-20): the premium is 1 GEN.
-3. File a claim and resolve it: both datasets measured that
-   day far above 100 mm (Open-Meteo 164.2 mm, NASA POWER
-   306.96 mm), so the claim ends `TRIGGERED` and 10 GEN
-   lands with the holder — the claim record shows the
-   evidence and the payout.
+The linked contract carries the full verification sequence,
+executed on it:
 
-See `tests/test_cases.md` for the dry-day (`NOT_TRIGGERED`)
-and unreachable-coordinates (`INSUFFICIENT_DATA`) paths.
+1. Open the live demo: the pool balance, the reserved
+   amount, and the seeded policies/claims load from the
+   contract with no wallet.
+2. Policies 0–2 were bought on 2026-11-28 for the
+   2026-11-29 window (buying for a window that has started
+   is rejected — try a past window yourself and see).
+   Claims 0 and 1 are two claims on policy 0 (Zhengzhou,
+   WIND, threshold 1, payout 5 GEN): both resolved
+   `TRIGGERED` after the window ended, but only claim 0
+   was paid — claim 1's record shows a zero payout and
+   states the one-payout rule.
+3. Claim 2 (RAINFALL, threshold 500) ends `NOT_TRIGGERED`;
+   claim 3 (invalid coordinates) ends `INSUFFICIENT_DATA`.
+   Before the window ended, resolving claim 0 was rejected
+   and the claim stayed `PENDING`; the owner's attempt to
+   withdraw more than the unreserved balance was rejected
+   too, and the payout still landed in full afterwards.
+
+See `tests/test_cases.md` for the complete case list,
+including the overbooking and premium paths.

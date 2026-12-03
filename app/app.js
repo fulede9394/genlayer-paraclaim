@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/genlayer-js";
 import { studionet } from "https://esm.sh/genlayer-js/chains";
 
 // ---- Config ------------------------------------------------------------
-const CONTRACT_ADDRESS = "0x2F6B5a19084B20C20d28B8CC37E3eAD2519B4602";
+const CONTRACT_ADDRESS = "0x32ebF1b76033F564B3cD911f998dAf306560E627";
 const GITHUB_URL = "https://github.com/fulede9394/genlayer-paraclaim";
 const EXPLORER_URL = "https://explorer-studio.genlayer.com/address/" + CONTRACT_ADDRESS;
 const WEI = 10n ** 18n;
