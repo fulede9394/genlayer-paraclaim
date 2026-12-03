@@ -136,12 +136,14 @@ async function write(fn, args, valueWei, busyBtn) {
 // ---- Rendering ---------------------------------------------------------
 async function refresh() {
   try {
-    const [pool, pCount, cCount] = await Promise.all([
+    const [pool, reserved, pCount, cCount] = await Promise.all([
       read("get_pool_balance"),
+      read("get_reserved_gen"),
       read("get_policy_count"),
       read("get_claim_count"),
     ]);
     $("stat-pool").textContent = weiToGen(pool);
+    $("stat-reserved").textContent = String(reserved);
     $("stat-policies").textContent = String(pCount);
     $("stat-claims").textContent = String(cCount);
     $("stat-contract").textContent =
